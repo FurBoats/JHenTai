@@ -49,6 +49,10 @@ class EHRequest with JHLifeCircleBeanErrorCatch implements JHLifeCircleBean {
 
   List<Cookie> get cookies => List.unmodifiable(_cookieManager.cookies);
 
+  /// Replaces app startup in tests, so that requests can be captured without a network.
+  @visibleForTesting
+  set dioForTesting(Dio dio) => _dio = dio;
+
   static const String domainFrontingExtraKey = 'JHDF';
 
   @override
@@ -827,7 +831,7 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
     try {
       await _postWithErrorHandler(
         EHConsts.ELookup,
-        data: {
+        data: FormData.fromMap({
           'sfile': MultipartFile.fromFileSync(
             imagePath,
             filename: imageName,
@@ -836,7 +840,7 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
           'f_sfile': "File Search",
           'fs_similar': 'on',
           'fs_exp': 'on',
-        },
+        }),
       );
     } on DioException catch (e) {
       if (e.response?.statusCode != 302) {
@@ -875,6 +879,7 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
       url,
       cancelToken: cancelToken,
       data: {'invalidate_sessions': 1},
+      options: Options(contentType: Headers.formUrlEncodedContentType),
     );
 
     return _parseResponse(response, parser);
@@ -888,6 +893,7 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
     Response response = await _postWithErrorHandler(
       url,
       data: {'hathdl_xres': resolution},
+      options: Options(contentType: Headers.formUrlEncodedContentType),
     );
 
     return _parseResponse(response, parser);
@@ -908,8 +914,9 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
   Future<T> requestResetImageLimit<T>({HtmlParser<T>? parser}) async {
     Response response = await _postWithErrorHandler(
       EHConsts.EHome,
+      options: Options(contentType: Headers.formUrlEncodedContentType),
       data: {
-        'reset_imagelimit': 'Reset Limit',
+        'reset_imagelimit': 'Reset Quota',
       },
     );
 
