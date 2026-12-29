@@ -17,6 +17,8 @@ import 'package:jhentai/src/model/search_config.dart';
 import 'package:jhentai/src/network/eh_ip_provider.dart';
 import 'package:jhentai/src/network/eh_timeout_translator.dart';
 import 'package:jhentai/src/pages/ranklist/ranklist_page_state.dart';
+import 'package:jhentai/src/service/igneous_refresh_service.dart';
+import 'package:jhentai/src/service/xray_service.dart';
 import 'package:jhentai/src/service/isolate_service.dart';
 import 'package:jhentai/src/service/path_service.dart';
 import 'package:jhentai/src/setting/eh_setting.dart';
@@ -26,6 +28,7 @@ import 'package:jhentai/src/service/log.dart';
 import 'package:jhentai/src/utils/eh_spider_parser.dart';
 import 'package:jhentai/src/utils/proxy_util.dart';
 import 'package:jhentai/src/utils/string_uril.dart';
+import 'package:jhentai/src/utils/toast_util.dart';
 import 'package:http_parser/http_parser.dart' show MediaType;
 import 'package:path/path.dart';
 import 'package:webview_flutter/webview_flutter.dart' show WebViewCookieManager;
@@ -269,6 +272,12 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
         return ProxyConfig(
           type: ProxyType.direct,
           address: '',
+        );
+      case JProxyType.xray:
+        // Embedded Xray core main inbound (see XrayService.mainAddress).
+        return ProxyConfig(
+          type: ProxyType.socks5,
+          address: XrayService.mainAddress,
         );
     }
   }
@@ -988,9 +997,27 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
 
     try {
       _emitEHExceptionIfFailed(response);
-    } on EHSiteException catch (_) {
+    } on EHSiteException catch (e) {
       removeCacheByUrl(response.requestOptions.uri.toString());
-      rethrow;
+      Future<Response> doRetry() async {
+        Response r = await _dio.get(
+          url,
+          queryParameters: queryParameters,
+          options: options,
+          cancelToken: cancelToken,
+          onReceiveProgress: onReceiveProgress,
+        );
+        _emitEHExceptionIfFailed(r);
+        return r;
+      }
+
+      Response? retryResponse =
+          await _retryAfterIgneousRefreshIfSadPanda(e, doRetry);
+      retryResponse ??= await _retryAfterNodeSwitchIfBanned(e, doRetry);
+      if (retryResponse == null) {
+        rethrow;
+      }
+      return retryResponse;
     }
 
     return response;
@@ -1020,9 +1047,121 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
       throw _convertExceptionIfGalleryDeleted(e);
     }
 
-    _emitEHExceptionIfFailed(response);
+    try {
+      _emitEHExceptionIfFailed(response);
+    } on EHSiteException catch (e) {
+      Future<Response> doRetry() async {
+        Response r = await _dio.post(
+          url,
+          data: data,
+          queryParameters: queryParameters,
+          options: options,
+          cancelToken: cancelToken,
+          onSendProgress: onSendProgress,
+          onReceiveProgress: onReceiveProgress,
+        );
+        _emitEHExceptionIfFailed(r);
+        return r;
+      }
+
+      Response? retryResponse =
+          await _retryAfterIgneousRefreshIfSadPanda(e, doRetry);
+      retryResponse ??= await _retryAfterNodeSwitchIfBanned(e, doRetry);
+      if (retryResponse == null) {
+        rethrow;
+      }
+      return retryResponse;
+    }
 
     return response;
+  }
+
+  /// In EX (exhentai) site mode, a blank body means Sad Panda — usually a
+  /// stale igneous cookie. Refresh the cookie through the igneous channel
+  /// right away and reload the request exactly once, telling the user via
+  /// toast what is happening. Returns null when no retry applies (not in
+  /// EX mode, other exception types, not logged in, refresh failed, or the
+  /// reload itself failed) — the caller then rethrows the original
+  /// exception.
+  Future<Response?> _retryAfterIgneousRefreshIfSadPanda(
+    EHSiteException exception,
+    Future<Response> Function() retry,
+  ) async {
+    if (exception.type != EHSiteExceptionType.blankBody) {
+      return null;
+    }
+    if (ehSetting.site.value != 'EX') {
+      return null;
+    }
+    if (!userSetting.hasLoggedIn() || userSetting.ipbPassHash.value == null) {
+      return null;
+    }
+
+    IgneousRefreshResult result =
+        await igneousRefreshService.refreshForSadPanda();
+    if (result.skipped && !result.success) {
+      // Automatic refresh is off (disabled by the user, or auto-disabled
+      // after repeated failures): stay silent and let the caller surface
+      // the original Sad Panda.
+      return null;
+    }
+    if (!result.success) {
+      toast('sadPandaAutoRefreshFailed'.tr, isCenter: false, isShort: false);
+      return null;
+    }
+    _toastSadPandaRefreshing();
+    log.info('Igneous refreshed after Sad Panda, reloading request once');
+    try {
+      return await retry();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// In xray mode, a "this IP is temporarily banned" response means the
+  /// current node's egress IP is burned. Switch the main node to the next
+  /// one, tell the user, and reload the request exactly once. Returns null
+  /// when no retry applies (other exception types, not in xray mode, no
+  /// alternative node, or the reload itself failed) — the caller then
+  /// rethrows the original exception.
+  Future<Response?> _retryAfterNodeSwitchIfBanned(
+    EHSiteException exception,
+    Future<Response> Function() retry,
+  ) async {
+    if (exception.type != EHSiteExceptionType.banned) {
+      return null;
+    }
+    if (networkSetting.proxyType.value != JProxyType.xray) {
+      return null;
+    }
+
+    String? switchedTo = await xrayService.switchToNextMainNode();
+    if (switchedTo == null) {
+      return null;
+    }
+    log.info('IP banned, switched main node to $switchedTo, reloading request once');
+    toast('ipBannedNodeSwitched'.trParams({'name': switchedTo}),
+        isCenter: false, isShort: false);
+    try {
+      return await retry();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  DateTime? _lastSadPandaToastAt;
+
+  /// The refreshing toast is deduped: a page firing many requests at once
+  /// shows it only once per fresh window.
+  void _toastSadPandaRefreshing() {
+    DateTime now = DateTime.now();
+    if (_lastSadPandaToastAt != null &&
+        now.difference(_lastSadPandaToastAt!) <
+            IgneousRefreshService.sadPandaFreshWindow) {
+      return;
+    }
+    _lastSadPandaToastAt = now;
+    toast('sadPandaAutoRefreshing'.tr, isCenter: false, isShort: false);
   }
 
   Exception _convertExceptionIfGalleryDeleted(DioException e) {

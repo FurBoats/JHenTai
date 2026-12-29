@@ -19,6 +19,7 @@ import 'package:jhentai/src/service/cloud_service.dart';
 import 'package:jhentai/src/service/frame_rate_service.dart';
 import 'package:jhentai/src/service/gallery_download/gallery_download_service.dart';
 import 'package:jhentai/src/service/history_service.dart';
+import 'package:jhentai/src/service/igneous_refresh_service.dart';
 import 'package:jhentai/src/service/isolate_service.dart';
 import 'package:jhentai/src/service/jh_service.dart';
 import 'package:jhentai/src/service/local_block_rule_service.dart';
@@ -31,10 +32,12 @@ import 'package:jhentai/src/service/read_progress_service.dart';
 import 'package:jhentai/src/service/schedule_service.dart';
 import 'package:jhentai/src/service/search_history_service.dart';
 import 'package:jhentai/src/service/storage_service.dart';
+import 'package:jhentai/src/service/cloud_super_resolution_service.dart';
 import 'package:jhentai/src/service/super_resolution_service.dart';
 import 'package:jhentai/src/service/tag_search_order_service.dart';
 import 'package:jhentai/src/service/tag_translation_service.dart';
 import 'package:jhentai/src/service/volume_service.dart';
+import 'package:jhentai/src/service/xray_service.dart';
 import 'package:jhentai/src/service/windows_service.dart';
 import 'package:jhentai/src/setting/advanced_setting.dart';
 import 'package:jhentai/src/setting/archive_bot_setting.dart';
@@ -53,6 +56,7 @@ import 'package:jhentai/src/setting/site_setting.dart';
 import 'package:jhentai/src/setting/style_setting.dart';
 import 'package:jhentai/src/setting/super_resolution_setting.dart';
 import 'package:jhentai/src/setting/user_setting.dart';
+import 'package:jhentai/src/setting/xray_setting.dart';
 import 'package:jhentai/src/widget/app_manager.dart';
 
 import 'config/theme_config.dart';
@@ -69,6 +73,7 @@ List<JHLifeCircleBean> lifeCircleBeans = [
   cloudConfigService,
   frameRateService,
   historyService,
+  igneousRefreshService,
   isolateService,
   localBlockRuleService,
   localConfigService,
@@ -80,10 +85,12 @@ List<JHLifeCircleBean> lifeCircleBeans = [
   searchHistoryService,
   storageService,
   superResolutionService,
+  cloudSuperResolutionService,
   tagTranslationService,
   tagSearchOrderOptimizationService,
   volumeService,
   windowService,
+  xrayService,
   advancedSetting,
   downloadSetting,
   archiveBotSetting,
@@ -92,6 +99,7 @@ List<JHLifeCircleBean> lifeCircleBeans = [
   mouseSetting,
   myTagsSetting,
   networkSetting,
+  xraySetting,
   performanceSetting,
   preferenceSetting,
   readSetting,
@@ -127,6 +135,12 @@ void main(List<String> args) async {
   for (JHLifeCircleBean bean in lifeCircleBeans) {
     await bean.initBean();
   }
+
+  /// Cold start: in xray proxy mode, start the embedded core before the
+  /// first frame (all settings are loaded by now), so the home page's
+  /// initial requests don't run into a not-yet-listening loopback proxy
+  /// and fail with connection reset.
+  await xrayService.ensureStartedForColdStart();
 
   runApp(const MyApp());
 }

@@ -6,11 +6,13 @@ import 'package:extended_image/extended_image.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:jhentai/src/extension/widget_extension.dart';
 import 'package:jhentai/src/model/config.dart';
 import 'package:jhentai/src/network/eh_request.dart';
+import 'package:jhentai/src/service/app_data_transfer_service.dart';
 import 'package:jhentai/src/service/cloud_service.dart';
 import 'package:jhentai/src/setting/advanced_setting.dart';
 import 'package:jhentai/src/service/path_service.dart';
@@ -67,14 +69,16 @@ class _SettingAdvancedPageState extends State<SettingAdvancedPage> {
               _buildClearLogs(context),
               _buildClearImageCache(context),
               _buildClearNetworkCache(),
-              if (GetPlatform.isDesktop) _buildSuperResolution(),
+              _buildSuperResolution(),
               _buildCheckUpdate(),
               _buildCheckClipboard(),
               if (GetPlatform.isAndroid) _buildVerifyAppLinks(),
               if (GetPlatform.isAndroid) _buildRefreshRate(),
               _buildInNoImageMode(),
-              _buildImportData(context),
-              _buildExportData(context),
+              
+       _buildAutoRefreshIgneous(),
+          _buildImportData(context),
+           _buildExportData(context),
             ],
           ).withListTileTheme(context),
         ),
@@ -222,6 +226,15 @@ class _SettingAdvancedPageState extends State<SettingAdvancedPage> {
     );
   }
 
+  Widget _buildAutoRefreshIgneous() {
+    return SwitchListTile(
+      title: Text('autoRefreshIgneous'.tr),
+      subtitle: Text('autoRefreshIgneousHint'.tr),
+      value: advancedSetting.autoRefreshIgneous.value,
+      onChanged: advancedSetting.saveAutoRefreshIgneous,
+    );
+  }
+
   Widget _buildImportData(BuildContext context) {
     return ListTile(
       title: Text('importData'.tr),
@@ -258,6 +271,95 @@ class _SettingAdvancedPageState extends State<SettingAdvancedPage> {
       ),
       onTap: () => _exportData(context),
     );
+  }
+
+  /// The full app-data zip, exported when the user checks the appData
+  /// item in the (original) export-data selection dialog.
+  Future<void> _exportAppDataZip() async {
+    if (_exportDataLoadingState == LoadingState.loading) {
+      return;
+    }
+    setStateSafely(() => _exportDataLoadingState = LoadingState.loading);
+
+    try {
+      var bytes = await AppDataTransferService.exportAppData(
+        visibleDirPath: pathService.getVisibleDir().path,
+        tempDirPath: pathService.tempDir.path,
+      );
+      String fileName = 'JHenTaiAppData-${DateFormat('yyyyMMddHHmmss').format(DateTime.now())}.zip';
+      String? savedPath;
+      if (GetPlatform.isMobile) {
+        savedPath = await FilePicker.platform.saveFile(
+          fileName: fileName,
+          type: FileType.custom,
+          allowedExtensions: ['zip'],
+          bytes: bytes,
+          lockParentWindow: true,
+        );
+      } else {
+        savedPath = await FilePicker.platform.saveFile(
+          fileName: fileName,
+          type: FileType.custom,
+          allowedExtensions: ['zip'],
+          lockParentWindow: true,
+        );
+        if (savedPath != null) {
+          await File(savedPath).writeAsBytes(bytes);
+        }
+      }
+      if (savedPath != null) {
+        log.info('Export app data to $savedPath success');
+        toast('success'.tr);
+        setStateSafely(() => _exportDataLoadingState = LoadingState.success);
+      } else {
+        setStateSafely(() => _exportDataLoadingState = LoadingState.idle);
+      }
+    } on Exception catch (e) {
+      log.error('Export app data failed', e);
+      toast('internalError'.tr);
+      setStateSafely(() => _exportDataLoadingState = LoadingState.error);
+    }
+  }
+
+  /// Stages a full app-data zip picked through the (original)
+  /// import-data flow, then closes the app so the bundle is swapped in
+  /// before the database opens on next launch.
+  Future<void> _importAppDataZip(String zipPath) async {
+    if (_importDataLoadingState == LoadingState.loading) {
+      return;
+    }
+
+    log.info('Import app data from $zipPath');
+    setStateSafely(() => _importDataLoadingState = LoadingState.loading);
+
+    try {
+      List<int> bytes = await File(zipPath).readAsBytes();
+      bool staged = await AppDataTransferService.stageImport(
+        visibleDirPath: pathService.getVisibleDir().path,
+        zipBytes: bytes,
+      );
+      if (!staged) {
+        toast('internalError'.tr);
+        setStateSafely(() => _importDataLoadingState = LoadingState.error);
+        return;
+      }
+      setStateSafely(() => _importDataLoadingState = LoadingState.success);
+      toast('importAppDataSuccessHint'.tr);
+
+      // The staged bundle is swapped in at the next startup, before the
+      // database opens; close the app now so no stale state is written
+      // back over it.
+      await Future.delayed(const Duration(seconds: 1));
+      if (GetPlatform.isMobile) {
+        SystemNavigator.pop();
+      } else {
+        exit(0);
+      }
+    } catch (e, s) {
+      log.error('Import app data failed', e, s);
+      toast('internalError'.tr);
+      setStateSafely(() => _importDataLoadingState = LoadingState.error);
+    }
   }
 
   Future<void> _loadingLogSize() async {
@@ -339,7 +441,7 @@ class _SettingAdvancedPageState extends State<SettingAdvancedPage> {
     try {
       result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['json'],
+        allowedExtensions: ['json', 'zip'],
         allowCompression: false,
         compressionQuality: 0,
       );
@@ -356,10 +458,15 @@ class _SettingAdvancedPageState extends State<SettingAdvancedPage> {
       return;
     }
 
-    log.info('Import data from ${result.files.first.path}');
+    String pickedPath = result.files.first.path!;
+    if (pickedPath.toLowerCase().endsWith('.zip')) {
+      return _importAppDataZip(pickedPath);
+    }
+
+    log.info('Import data from $pickedPath');
     setStateSafely(() => _importDataLoadingState = LoadingState.loading);
 
-    File file = File(result.files.first.path!);
+    File file = File(pickedPath);
     String string = await file.readAsString();
 
     try {
@@ -388,11 +495,24 @@ class _SettingAdvancedPageState extends State<SettingAdvancedPage> {
       return;
     }
 
+    // The full app-data bundle is a zip of its own, handled by the
+    // transfer service; the remaining items keep the original JSON flow.
+    bool wantsAppData = result!.contains(CloudConfigTypeEnum.appData);
+    List<CloudConfigTypeEnum> configTypes =
+        result.where((e) => e != CloudConfigTypeEnum.appData).toList();
+
+    if (wantsAppData) {
+      await _exportAppDataZip();
+    }
+    if (configTypes.isEmpty) {
+      return;
+    }
+
     String fileName = '${CloudConfigService.configFileName}-${DateFormat('yyyyMMddHHmmss').format(DateTime.now())}.json';
     if (GetPlatform.isMobile) {
-      return _exportDataMobile(fileName, result);
+      return _exportDataMobile(fileName, configTypes);
     } else {
-      return _exportDataDesktop(fileName, result);
+      return _exportDataDesktop(fileName, configTypes);
     }
   }
 

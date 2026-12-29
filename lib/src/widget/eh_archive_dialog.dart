@@ -279,7 +279,12 @@ class _EHArchiveDialogState extends State<EHArchiveDialog> {
       text: isOriginal ? 'original'.tr : 'resample'.tr,
       callback: _canDownload(isOriginal: isOriginal)
           ? () => backRoute(
-                result: (useBot: useBot, isOriginal: isOriginal, size: _computeSizeInBytes(isOriginal: isOriginal), group: group),
+                result: (
+                  useBot: useBot,
+                  isOriginal: isOriginal,
+                  size: _computeSizeInBytes(isOriginal: isOriginal),
+                  group: group,
+                ),
               )
           : null,
     );

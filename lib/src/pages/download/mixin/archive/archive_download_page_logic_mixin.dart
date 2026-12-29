@@ -10,6 +10,7 @@ import 'package:jhentai/src/widget/eh_archive_parse_source_select_dialog.dart';
 import '../../../../database/database.dart';
 import '../../../../routes/routes.dart';
 import '../../../../service/archive_download_service.dart';
+import '../../../../service/cloud_super_resolution_service.dart';
 import '../../../../service/super_resolution_service.dart';
 import '../../../../setting/read_setting.dart';
 import '../../../../setting/preference_setting.dart';
@@ -174,6 +175,20 @@ mixin ArchiveDownloadPageLogicMixin on GetxController
               }
 
               superResolutionService.superResolve(archive.gid, SuperResolutionType.archive);
+            },
+          ),
+        if (superResolutionSetting.modelDirectoryPath.value == null &&
+            cloudSuperResolutionService.isReady &&
+            (superResolutionService.get(archive.gid, SuperResolutionType.archive) == null ||
+                superResolutionService.get(archive.gid, SuperResolutionType.archive)?.status == SuperResolutionStatus.paused))
+          EHContextMenuAction(
+            text: 'cloudSuperResolve'.tr,
+            onTap: () async {
+              int? scale = await pickCloudSuperResolutionScale();
+              if (scale == null) {
+                return;
+              }
+              cloudSuperResolutionService.superResolve(archive.gid, SuperResolutionType.archive, scale: scale);
             },
           ),
         if (superResolutionService.get(archive.gid, SuperResolutionType.archive)?.status == SuperResolutionStatus.running)

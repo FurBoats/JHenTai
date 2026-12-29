@@ -61,7 +61,10 @@ class _EHDownloadDialogState extends State<EHDownloadDialog> {
               return;
             }
             backRoute(
-              result: (group: group, downloadOriginalImage: downloadOriginalImage),
+              result: (
+                group: group,
+                downloadOriginalImage: downloadOriginalImage,
+              ),
             );
           },
           child: Text('OK'.tr),
