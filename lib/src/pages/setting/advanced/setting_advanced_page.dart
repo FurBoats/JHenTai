@@ -75,10 +75,9 @@ class _SettingAdvancedPageState extends State<SettingAdvancedPage> {
               if (GetPlatform.isAndroid) _buildVerifyAppLinks(),
               if (GetPlatform.isAndroid) _buildRefreshRate(),
               _buildInNoImageMode(),
-              
-       _buildAutoRefreshIgneous(),
-          _buildImportData(context),
-           _buildExportData(context),
+              _buildAutoRefreshIgneous(),
+              _buildImportData(context),
+              _buildExportData(context),
             ],
           ).withListTileTheme(context),
         ),
